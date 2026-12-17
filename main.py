@@ -1,7 +1,9 @@
 import os
-from fastapi import FastAPI, HTTPException
+from typing import List, Optional
+
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 app = FastAPI(title="IOAI mashq API")
 
@@ -41,7 +43,13 @@ QUESTIONS = [
 
 class Check(BaseModel):
     id: int
-    choice: int
+    # answer = to'g'ri variantning indeksi (0 dan boshlanadi)
+    choice: int = Field(ge=0)
+
+
+def public_question(q: dict) -> dict:
+    """Javob va izohni olib tashlaydi."""
+    return {k: v for k, v in q.items() if k not in ("answer", "why")}
 
 
 @app.get("/")
@@ -54,10 +62,24 @@ def health():
     return {"ok": True}
 
 
+@app.get("/topics")
+def topics():
+    """Mavzular va har biridagi savollar soni (birinchi uchrash tartibida)."""
+    counts = {}
+    for q in QUESTIONS:
+        counts[q["topic"]] = counts.get(q["topic"], 0) + 1
+    return [{"topic": t, "count": c} for t, c in counts.items()]
+
+
 @app.get("/questions")
-def questions():
+def questions(topic: Optional[str] = Query(default=None)):
     # javob va izoh yashirin, /check orqali olinadi
-    return [{k: v for k, v in q.items() if k not in ("answer", "why")} for q in QUESTIONS]
+    items = QUESTIONS
+    if topic is not None:
+        items = [q for q in items if q["topic"].lower() == topic.lower()]
+        if not items:
+            raise HTTPException(status_code=404, detail="Bu mavzuda savol topilmadi")
+    return [public_question(q) for q in items]
 
 
 @app.post("/check")
@@ -65,4 +87,6 @@ def check(body: Check):
     q = next((x for x in QUESTIONS if x["id"] == body.id), None)
     if q is None:
         raise HTTPException(status_code=404, detail="Savol topilmadi")
+    if body.choice >= len(q["options"]):
+        raise HTTPException(status_code=422, detail="Variant raqami noto'g'ri")
     return {"correct": body.choice == q["answer"], "answer": q["answer"], "why": q["why"]}
